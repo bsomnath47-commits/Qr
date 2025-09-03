@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QR & Barcode Generator</title>
+<!-- Libraries -->
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<style>
+  :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+  body { margin: 24px; background:#f7f7fb; color:#222; }
+  .card { max-width: 900px; margin:auto; background:#fff; border-radius:16px; padding:20px; box-shadow: 0 6px 20px rgba(0,0,0,.08); }
+  h1 { margin:0 0 16px; font-size: 22px; }
+  .grid { display:grid; gap:12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  label { font-size: 12px; color:#555; display:block; margin-bottom:6px; }
+  input, select, button, textarea {
+    width:100%; padding:10px 12px; border:1px solid #ddd; border-radius:10px; background:#fff; font-size:14px;
+  }
+  textarea { height:70px; resize: vertical; }
+  button { cursor:pointer; border:none; background:#2b6ef3; color:#fff; font-weight:600; }
+  button.secondary { background:#eee; color:#222; border:1px solid #ddd; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .preview-wrap { display:flex; align-items:center; justify-content:center; min-height:260px; background:#fafafa; border:1px dashed #d9d9e3; border-radius:12px; }
+  .muted { color:#666; font-size:12px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>QR & Barcode Generator</h1>
+
+    <div class="grid">
+      <div>
+        <label for="dataInput">Data (text or numbers)</label>
+        <textarea id="dataInput" placeholder="Type or paste your data here…"></textarea>
+      </div>
+
+      <div>
+        <label for="typeSelect">Type</label>
+        <select id="typeSelect">
+          <option value="qr">QR Code</option>
+          <option value="barcode">Barcode</option>
+        </select>
+      </div>
+
+      <div id="qrOpts">
+        <label for="qrSize">QR Size (px)</label>
+        <input type="number" id="qrSize" value="256" min="100" max="1000" />
+        <label for="qrMargin" style="margin-top:8px;">QR Margin (px)</label>
+        <input type="number" id="qrMargin" value="2" min="0" max="20" />
+        <label for="qrLevel" style="margin-top:8px;">Error Correction</label>
+        <select id="qrLevel">
+          <option value="M">M (default)</option>
+          <option value="L">L</option>
+          <option value="Q">Q</option>
+          <option value="H">H</option>
+        </select>
+      </div>
+
+      <div id="barOpts" class="hidden">
+        <label for="barFormat">Barcode Format</label>
+        <select id="barFormat">
+          <option value="CODE128">CODE128 (flexible, default)</option>
+          <option value="EAN13">EAN-13 (12 digits, calculates checksum)</option>
+          <option value="EAN8">EAN-8 (7 digits, calculates checksum)</option>
+          <option value="UPC">UPC-A (11 digits, calculates checksum)</option>
+          <option value="CODE39">CODE39</option>
+          <option value="ITF">ITF</option>
+          <option value="MSI">MSI</option>
+          <option value="pharmacode">Pharmacode</option>
+        </select>
+        <label for="barWidth" style="margin-top:8px;">Bar Width (px)</label>
+        <input type="number" id="barWidth" value="2" min="1" max="10" />
+        <label for="barHeight" style="margin-top:8px;">Bar Height (px)</label>
+        <input type="number" id="barHeight" value="120" min="40" max="400" />
+        <label for="barDisplayValue" style="margin-top:8px;">Show Text Under Bars</label>
+        <select id="barDisplayValue">
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:14px;">
+      <button id="btnGenerate">Generate</button>
+      <button id="btnDownloadPNG" class="secondary" disabled>Download PNG</button>
+      <button id="btnDownloadSVG" class="secondary" disabled>Download SVG</button>
+      <button id="btnClear" class="secondary">Clear</button>
+    </div>
+
+    <div class="preview-wrap" style="margin-top:16px;">
+      <div id="preview">
+        <p class="muted">Your code preview will appear here</p>
+      </div>
+    </div>
+
+    <p class="muted" style="margin-top:10px;">
+      Tips: For EAN/UPC, enter digits only (length shown in the format list). CODE128 accepts most text.
+    </p>
+  </div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const typeSelect = $('typeSelect');
+  const qrOpts = $('qrOpts');
+  const barOpts = $('barOpts');
+  const preview = $('preview');
+  const btnGen = $('btnGenerate');
+  const btnPNG = $('btnDownloadPNG');
+  const btnSVG = $('btnDownloadSVG');
+  const btnClear = $('btnClear');
+
+  let lastType = null;      // 'qr' or 'barcode'
+  let lastNode = null;      // canvas or svg node rendered
+  let lastFilename = 'code';
+
+  typeSelect.addEventListener('change', () => {
+    const isQR = typeSelect.value === 'qr';
+    qrOpts.classList.toggle('hidden', !isQR);
+    barOpts.classList.toggle('hidden', isQR);
+    clearPreview();
+  });
+
+  btnGen.addEventListener('click', generate);
+  btnPNG.addEventListener('click', downloadPNG);
+  btnSVG.addEventListener('click', downloadSVG);
+  btnClear.addEventListener('click', clearPreview);
+
+  function clearPreview() {
+    preview.innerHTML = '<p class="muted">Your code preview will appear here</p>';
+    lastNode = null; lastType = null;
+    btnPNG.disabled = true; btnSVG.disabled = true;
+  }
+
+  function sanitizeFilename(str) {
+    return (str || 'code').toString().trim().slice(0, 60).replace(/[^a-z0-9-_]+/gi, '_');
+  }
+
+  function generate() {
+    const data = $('dataInput').value;
+    if (!data) { alert('Please enter some data.'); return; }
+    lastFilename = sanitizeFilename(data);
+
+    preview.innerHTML = '';
+    const type = typeSelect.value;
+
+    if (type === 'qr') {
+      const size = parseInt($('qrSize').value, 10) || 256;
+      const margin = parseInt($('qrMargin').value, 10) || 2;
+      const level = $('qrLevel').value || 'M';
+
+      const canvas = document.createElement('canvas');
+      preview.appendChild(canvas);
+
+      QRCode.toCanvas(canvas, data, { width: size, margin, errorCorrectionLevel: level }, function (err) {
+        if (err) { alert('QR generation failed: ' + err); clearPreview(); return; }
+        lastNode = canvas; lastType = 'qr';
+        btnPNG.disabled = false; btnSVG.disabled = false; // allow both (SVG will be vectorized from canvas)
+      });
+
+    } else {
+      // barcode
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      preview.appendChild(svg);
+
+      try {
+        JsBarcode(svg, data, {
+          format: $('barFormat').value,
+          lineColor: '#000000',
+          width: Number($('barWidth').value) || 2,
+          height: Number($('barHeight').value) || 120,
+          displayValue: $('barDisplayValue').value === 'true',
+          margin: 10
+        });
+        lastNode = svg; lastType = 'barcode';
+        btnPNG.disabled = false; btnSVG.disabled = false;
+      } catch (e) {
+        preview.innerHTML = '<p class="muted">Error: ' + e + '</p>';
+        lastNode = null; lastType = null;
+        btnPNG.disabled = true; btnSVG.disabled = true;
+      }
+    }
+  }
+
+  function downloadPNG() {
+    if (!lastNode) return;
+    if (lastType === 'qr') {
+      const link = document.createElement('a');
+      link.download = `${lastFilename}_qr.png`;
+      link.href = lastNode.toDataURL('image/png');
+      link.click();
+    } else {
+      // Convert SVG to PNG
+      const svgData = new XMLSerializer().serializeToString(lastNode);
+      const svgBlob = new Blob([svgData], {type: 'image/svg+xml;charset=utf-8'});
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = function() {
+        const canvas = document.createElement('canvas');
+        const box = lastNode.viewBox.baseVal;
+        const width = box && box.width ? box.width : lastNode.getBoundingClientRect().width || 500;
+        const height = box && box.height ? box.height : lastNode.getBoundingClientRect().height || 200;
+        canvas.width = Math.ceil(width);
+        canvas.height = Math.ceil(height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff'; // white background
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+        const link = document.createElement('a');
+        link.download = `${lastFilename}_barcode.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      };
+      img.src = url;
+    }
+  }
+
+  function downloadSVG() {
+    if (!lastNode) return;
+    if (lastType === 'qr') {
+      // Make an SVG QR from the same data for crisp print
+      const data = $('dataInput').value;
+      const size = parseInt($('qrSize').value, 10) || 256;
+      const margin = parseInt($('qrMargin').value, 10) || 2;
+      QRCode.toString(data, { type: 'svg', width: size, margin, errorCorrectionLevel: $('qrLevel').value || 'M' }, function(err, svgText){
+        if (err) { alert(err); return; }
+        const blob = new Blob([svgText], {type:'image/svg+xml'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `${lastFilename}_qr.svg`; a.click();
+        URL.revokeObjectURL(url);
+      });
+    } else {
+      const serializer = new XMLSerializer();
+      const svgData = serializer.serializeToString(lastNode);
+      const blob = new Blob([svgData], {type: 'image/svg+xml'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${lastFilename}_barcode.svg`; a.click();
+      URL.revokeObjectURL(url);
+    }
+  }
+</script>
+</body>
+</html>
